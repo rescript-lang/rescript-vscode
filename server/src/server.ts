@@ -1,3 +1,9 @@
+import {
+  buildLayout,
+  compiledArtifact,
+  flatBuildLayout,
+  legacyBuildLayout,
+} from "../../shared/src/buildLayout";
 import process from "process";
 import * as p from "vscode-languageserver-protocol";
 import * as v from "vscode-languageserver";
@@ -166,7 +172,10 @@ export let getCurrentCompilerDiagnosticsForFile = (
 let sendUpdatedDiagnostics = async () => {
   for (const [projectRootPath, projectFile] of projectsFiles) {
     let { filesWithDiagnostics } = projectFile;
-    let compilerLogPath = path.join(projectRootPath, c.compilerLogPartialPath);
+    let compilerLogPath = path.join(
+      projectRootPath,
+      buildLayout(projectRootPath, projectFile.rescriptVersion).compilerLog,
+    );
     let content = "";
     try {
       content = fs.readFileSync(compilerLogPath, { encoding: "utf-8" });
@@ -183,7 +192,7 @@ let sendUpdatedDiagnostics = async () => {
     if (linesWithParseErrors.length > 0) {
       let params: p.ShowMessageParams = {
         type: p.MessageType.Warning,
-        message: `There are more compiler warning/errors that we could not parse. You can help us fix this by opening an [issue on the repository](https://github.com/rescript-lang/rescript-vscode/issues/new?title=Compiler%20log%20parse%20error), pasting the contents of the file [lib/bs/.compiler.log](file://${compilerLogPath}).`,
+        message: `There are more compiler warning/errors that we could not parse. You can help us fix this by opening an [issue on the repository](https://github.com/rescript-lang/rescript-vscode/issues/new?title=Compiler%20log%20parse%20error), pasting the contents of the file [.compiler.log](${utils.pathToURI(utils.normalizePath(compilerLogPath)!)}).`,
       };
       let message: p.NotificationMessage = {
         jsonrpc: c.jsonrpcVersion,
@@ -336,7 +345,7 @@ let deleteProjectDiagnostics = (projectRootPath: utils.NormalizedPath) => {
     projectsFiles.delete(projectRootPath);
     projectCompilationStates.delete(projectRootPath);
     if (config.extensionConfiguration.incrementalTypechecking?.enable) {
-      ic.removeIncrementalFileFolder(projectRootPath);
+      ic.removeIncrementalFileFolder(projectRootPath, root.rescriptVersion);
     }
   }
 };
@@ -381,18 +390,21 @@ async function onWorkspaceDidChangeWatchedFiles(
 ) {
   await Promise.all(
     params.changes.map(async (change) => {
-      if (change.uri.includes("build.ninja")) {
-        if (
-          config.extensionConfiguration.cache?.projectConfig?.enable === true
-        ) {
-          let projectRoot = utils.findProjectRootOfFile(
-            utils.uriToNormalizedPath(change.uri as utils.FileURI),
-          );
-          if (projectRoot != null) {
+      const changedPath = utils.uriToNormalizedPath(
+        change.uri as utils.FileURI,
+      );
+      const changedName = path.basename(changedPath);
+      if (changedName === "build.ninja" || changedName === ".sourcedirs.json") {
+        const projectRoot = utils.findProjectRootOfFile(changedPath);
+        if (projectRoot != null) {
+          ic.invalidateCompilerArgs(projectRoot, send);
+          if (
+            config.extensionConfiguration.cache?.projectConfig?.enable === true
+          ) {
             await syncProjectConfigCache(projectRoot);
           }
         }
-      } else if (change.uri.includes("compiler.log")) {
+      } else if (changedName === ".compiler.log") {
         try {
           await sendUpdatedDiagnostics();
           sendCompilationFinishedMessage();
@@ -406,9 +418,7 @@ async function onWorkspaceDidChangeWatchedFiles(
           getLogger().error("Error while sending updated diagnostics");
         }
       } else {
-        ic.incrementalCompilationFileChanged(
-          utils.uriToNormalizedPath(change.uri as utils.FileURI),
-        );
+        ic.incrementalCompilationFileChanged(changedPath);
       }
     }),
   );
@@ -428,9 +438,6 @@ let openedFile = async (fileUri: utils.FileURI, fileContent: string) => {
     // projectRootPath is already normalized (NormalizedPath) from findProjectRootOfFile
     let projectRootState = projectsFiles.get(projectRootPath);
     if (projectRootState == null) {
-      if (config.extensionConfiguration.incrementalTypechecking?.enable) {
-        ic.recreateIncrementalFileFolder(projectRootPath);
-      }
       const namespaceName =
         utils.getNamespaceNameFromConfigFile(projectRootPath);
 
@@ -458,12 +465,20 @@ let openedFile = async (fileUri: utils.FileURI, fileContent: string) => {
         await syncProjectConfigCache(projectRootPath);
       }
     }
-    let root = projectsFiles.get(projectRootPath)!;
-    root.openFiles.add(filePath);
+    const isFirstOpen = projectRootState.openFiles.size === 0;
+    projectRootState.openFiles.add(filePath);
+    if (
+      isFirstOpen &&
+      config.extensionConfiguration.incrementalTypechecking?.enable
+    ) {
+      await ic.removeIncrementalFileFolder(
+        projectRootPath,
+        projectRootState.rescriptVersion,
+      );
+    }
+    const root = projectRootState;
     // check if a lock file exists. If not, start a build watcher ourselves
     // because otherwise the diagnostics info we'll display might be stale
-    // ReScript < 12: .bsb.lock in project root
-    // ReScript >= 12: lib/rescript.lock
     // For monorepos, the lock file is at the monorepo root, not the subpackage
     let rescriptBinaryPath = await findRescriptBinary(projectRootPath);
     let buildRootPath = projectRootPath;
@@ -474,10 +489,10 @@ let openedFile = async (fileUri: utils.FileURI, fileContent: string) => {
         buildRootPath = monorepoRootPath;
       }
     }
-    let bsbLockPath = path.join(buildRootPath, c.bsbLock);
-    let rescriptLockPath = path.join(buildRootPath, c.rescriptLockPartialPath);
-    let hasLockFile =
-      fs.existsSync(bsbLockPath) || fs.existsSync(rescriptLockPath);
+    const hasLockFile = buildLayout(
+      buildRootPath,
+      root.rescriptVersion,
+    ).watchLocks.some((lock) => fs.existsSync(path.join(buildRootPath, lock)));
     if (
       projectRootState.hasPromptedToStartBuild === false &&
       config.extensionConfiguration.askToStartBuild === true &&
@@ -1182,8 +1197,6 @@ async function createInterface(msg: p.RequestMessage): Promise<p.Message> {
     return response;
   }
 
-  let resPartialPath = filePath.split(projDir)[1];
-
   // The .cmi filename may have a namespace suffix appended.
   let namespaceResult = utils.getNamespaceNameFromConfigFile(projDir);
 
@@ -1202,15 +1215,17 @@ async function createInterface(msg: p.RequestMessage): Promise<p.Message> {
     return response;
   }
 
-  let namespace = namespaceResult.result;
-  let suffixToAppend = namespace.length > 0 ? "-" + namespace : "";
-
-  let cmiPartialPath = path.join(
-    path.dirname(resPartialPath),
-    path.basename(resPartialPath, c.resExt) + suffixToAppend + c.cmiExt,
+  const layout = buildLayout(
+    projDir,
+    projectsFiles.get(projDir)?.rescriptVersion,
   );
-
-  let cmiPath = path.join(projDir, c.compilerDirPartialPath, cmiPartialPath);
+  const cmiPath = compiledArtifact(
+    projDir,
+    filePath,
+    namespaceResult.result,
+    ".cmi",
+    layout,
+  );
   let cmiAvailable = fs.existsSync(cmiPath);
 
   if (!cmiAvailable) {
@@ -1233,14 +1248,25 @@ async function createInterface(msg: p.RequestMessage): Promise<p.Message> {
     ["createInterface", filePath, cmiPath],
     msg,
   );
-  let result = typeof response.result === "string" ? response.result : "";
+  const interfaceSource = response.result;
+  if (typeof interfaceSource !== "string") {
+    const failure: p.ResponseMessage = {
+      jsonrpc: c.jsonrpcVersion,
+      id: msg.id,
+      error: {
+        code: p.ErrorCodes.InternalError,
+        message: "Unable to generate interface source.",
+      },
+    };
+    return failure;
+  }
 
   try {
     let resiPath = lookup.replaceFileExtensionWithNormalizedPath(
       filePath,
       c.resiExt,
     );
-    fs.writeFileSync(resiPath, result, { encoding: "utf-8" });
+    fs.writeFileSync(resiPath, interfaceSource, { encoding: "utf-8" });
     let response: p.ResponseMessage = {
       jsonrpc: c.jsonrpcVersion,
       id: msg.id,
@@ -1311,10 +1337,21 @@ async function startBuildWatcher(
   getLogger().info(
     `Starting build watcher for ${projectRootPath} in ${buildCwd} (ReScript ${root.rescriptVersion ?? "unknown"})`,
   );
+  const layout = buildLayout(projectRootPath, root.rescriptVersion);
+  // Running the flat-layout compiler directly gives the editor the PID that
+  // owns watch.lock, so shutdown can clean its own lock without deleting
+  // another watcher's lock. The wrapper remains the fallback.
+  const nativePath = layout.flat
+    ? await utils.findRescriptExeBinary(projectRootPath)
+    : null;
+  const runtimePath = nativePath
+    ? await utils.getRuntimePathFromProjectRoot(projectRootPath)
+    : null;
   let bsbProcess = utils.runBuildWatcherUsingValidBuildPath(
-    rescriptBinaryPath,
+    runtimePath && nativePath ? nativePath : rescriptBinaryPath,
     buildCwd,
     root.rescriptVersion,
+    runtimePath ?? undefined,
   );
   root.bsbWatcherByEditor = bsbProcess;
   root.buildRootPath = buildCwd;
@@ -1518,36 +1555,23 @@ async function onMessage(msg: p.Message) {
       We use this to register the file watchers for the project.
       The client can watch files for us and send us events via the `workspace/didChangeWatchedFiles`
       */
-      const watchers = Array.from(workspaceFolders).flatMap(
-        (projectRootPath) => [
-          {
-            // Only watch the root compiler log for each workspace folder.
-            // In monorepos, `**/lib/bs/.compiler.log` matches every package and dependency,
-            // causing a burst of events per save.
-            globPattern: {
-              baseUri: utils.pathToURI(projectRootPath),
-              pattern: c.compilerLogPartialPath,
-            },
+      const watchers = Array.from(workspaceFolders).flatMap((root) => {
+        const baseUri = utils.pathToURI(root);
+        return [legacyBuildLayout, flatBuildLayout].flatMap((layout) =>
+          [
+            // Only watch the workspace root log; dependencies can emit many
+            // otherwise redundant log events when the root build runs.
+            layout.compilerLog,
+            `**/${layout.projectGraph}`,
+            layout.flat
+              ? `**/${layout.artifacts}/*.{cmi,cmt,cmti}`
+              : `${layout.artifacts}/**/*.{cmi,cmt,cmti}`,
+          ].map((pattern) => ({
+            globPattern: { baseUri, pattern },
             kind: p.WatchKind.Change | p.WatchKind.Create | p.WatchKind.Delete,
-          },
-          {
-            // Watch ninja output
-            globPattern: {
-              baseUri: utils.pathToURI(projectRootPath),
-              pattern: path.join("**", c.buildNinjaPartialPath),
-            },
-            kind: p.WatchKind.Change | p.WatchKind.Create | p.WatchKind.Delete,
-          },
-          {
-            // Watch build artifacts
-            globPattern: {
-              baseUri: utils.pathToURI(projectRootPath),
-              pattern: path.join(c.compilerDirPartialPath, "**/*.{cmi,cmt}"),
-            },
-            kind: p.WatchKind.Change | p.WatchKind.Create | p.WatchKind.Delete,
-          },
-        ],
-      );
+          })),
+        );
+      });
       const registrationParams: p.RegistrationParams = {
         registrations: [
           {
@@ -1653,8 +1677,7 @@ async function onMessage(msg: p.Message) {
       // These are static configuration options the client can set to enable certain
       let extensionClientCapabilitiesFromClient = initParams
         .initializationOptions?.extensionClientCapabilities as
-        | extensionClientCapabilities
-        | undefined;
+        extensionClientCapabilities | undefined;
 
       if (extensionClientCapabilitiesFromClient != null) {
         extensionClientCapabilities = extensionClientCapabilitiesFromClient;

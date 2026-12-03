@@ -26,7 +26,7 @@ import { reportError } from "./errorReporter";
 import config from "./config";
 import { filesDiagnostics, projectsFiles, projectFiles } from "./projectFiles";
 import { workspaceFolders } from "./server";
-import { rewatchLockPartialPath, rescriptLockPartialPath } from "./constants";
+import { buildLayout } from "../../shared/src/buildLayout";
 import { findRescriptRuntimesInProject } from "./find-runtime";
 
 /**
@@ -306,7 +306,7 @@ export async function findReScriptVersionForProjectRoot(
   }
 
   try {
-    let version = childProcess.execSync(`${bscExe} -v`);
+    let version = childProcess.execFileSync(bscExe, ["-v"]);
     return version
       .toString()
       .replace(/rescript/gi, "")
@@ -391,6 +391,15 @@ export let runAnalysisAfterSanityCheck = async (
   let stdout = "";
   try {
     stdout = childProcess.execFileSync(binaryPath, args, options).toString();
+    // The flat-layout compiler prints interface source directly, rather than
+    // returning a JSON-encoded string like the legacy analysis binary.
+    if (
+      args[0] === "createInterface" &&
+      projectRootPath != null &&
+      buildLayout(projectRootPath, rescriptVersion).flat
+    ) {
+      return stdout;
+    }
     return JSON.parse(stdout);
   } catch (e) {
     console.error(e);
@@ -451,19 +460,11 @@ export function computeWorkspaceRootPathFromLockfile(
     return null;
   }
 
-  const projectRewatchLockfiles = [
-    ...Array.from(workspaceFolders).map((w) =>
-      path.resolve(w, rewatchLockPartialPath),
+  const roots = new Set([projectRootPath, ...workspaceFolders]);
+  const foundRewatchLockfileInProjectRoot = Array.from(roots).some((root) =>
+    buildLayout(root, projectsFiles.get(root)?.rescriptVersion).watchLocks.some(
+      (lock) => lock !== c.bsbLock && fs.existsSync(path.join(root, lock)),
     ),
-    ...Array.from(workspaceFolders).map((w) =>
-      path.resolve(w, rescriptLockPartialPath),
-    ),
-    path.resolve(projectRootPath, rewatchLockPartialPath),
-    path.resolve(projectRootPath, rescriptLockPartialPath),
-  ];
-
-  const foundRewatchLockfileInProjectRoot = projectRewatchLockfiles.some(
-    (lockFile) => fs.existsSync(lockFile),
   );
 
   // if we find a rewatch.lock in the project root, it's a compilation of a local package
@@ -621,9 +622,13 @@ export let runBuildWatcherUsingValidBuildPath = (
   buildPath: p.DocumentUri,
   projectRootPath: p.DocumentUri,
   rescriptVersion?: string | null,
+  runtimePath?: string,
 ) => {
-  let cwdEnv = {
+  const cwdEnv = {
     cwd: projectRootPath,
+    ...(runtimePath == null
+      ? {}
+      : { env: { ...process.env, RESCRIPT_RUNTIME: runtimePath } }),
   };
   // ReScript >= 12.0.0 uses "rescript watch" instead of "rescript build -w"
   let useWatchCommand =
@@ -637,7 +642,7 @@ export let runBuildWatcherUsingValidBuildPath = (
   );
 
   let proc: childProcess.ChildProcess;
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && !buildPath.endsWith(".exe")) {
     /*
       - a node.js script in node_modules/.bin on windows is wrapped in a
         batch script wrapper (there's also a regular binary of the same name on
@@ -658,7 +663,7 @@ export let runBuildWatcherUsingValidBuildPath = (
     // have a handler that exits when stdin closes: `process.stdin.on("close", exitProcess)`
     proc = childProcess.spawn(buildPath, args, {
       ...cwdEnv,
-      detached: true,
+      detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
     });
   }
@@ -714,15 +719,17 @@ export let killBuildWatcher = (
   }
 
   // Clean up lock files since the rescript compiler doesn't remove them on SIGTERM
-  // ReScript >= 12 uses lib/rescript.lock, older versions use .bsb.lock
   if (buildRootPath != null) {
-    const lockFiles = [
-      path.join(buildRootPath, "lib", "rescript.lock"),
-      path.join(buildRootPath, ".bsb.lock"),
-    ];
-    for (const lockFilePath of lockFiles) {
+    const layout = buildLayout(buildRootPath);
+    for (const lock of layout.watchLocks) {
+      const lockFilePath = path.join(buildRootPath, lock);
       try {
-        if (fs.existsSync(lockFilePath)) {
+        // Do not remove a PID-bearing watch lock belonging to another process.
+        if (
+          lock.endsWith("/watch.lock")
+            ? fs.readFileSync(lockFilePath, "utf8").trim() === String(proc.pid)
+            : lock !== "lib/rewatch.lock" && fs.existsSync(lockFilePath)
+        ) {
           fs.unlinkSync(lockFilePath);
           getLogger().log(`Removed lock file: ${lockFilePath}`);
         }

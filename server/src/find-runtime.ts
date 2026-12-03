@@ -1,6 +1,6 @@
 import { readdir, stat as statAsync, readFile } from "fs/promises";
 import { join, resolve } from "path";
-import { compilerInfoPartialPath } from "./constants";
+import { buildLayout } from "../../shared/src/buildLayout";
 import { NormalizedPath, normalizePath } from "./utils";
 
 // Efficient parallel folder traversal to find node_modules directories
@@ -97,7 +97,7 @@ async function findRuntimePath(
   project: NormalizedPath,
 ): Promise<NormalizedPath[]> {
   // Try a compiler-info.json file first
-  const compilerInfo = resolve(project, compilerInfoPartialPath);
+  const compilerInfo = resolve(project, buildLayout(project).compilerInfo);
   try {
     const contents = await readFile(compilerInfo, "utf8");
     const compileInfo: { runtime_path?: string } = JSON.parse(contents);
