@@ -1338,15 +1338,20 @@ async function startBuildWatcher(
     `Starting build watcher for ${projectRootPath} in ${buildCwd} (ReScript ${root.rescriptVersion ?? "unknown"})`,
   );
   const layout = buildLayout(projectRootPath, root.rescriptVersion);
-  // Running the flat-layout compiler directly gives the editor the PID that
-  // owns watch.lock, so shutdown can clean its own lock without deleting
-  // another watcher's lock. The wrapper remains the fallback.
-  const nativePath = layout.flat
+  // The native watcher owns watch.lock in both layouts. Run it directly
+  // when available so shutdown knows which lock belongs to this editor.
+  const usesNativeWatch =
+    layout.flat ||
+    (root.rescriptVersion != null &&
+      semver.valid(root.rescriptVersion) != null &&
+      semver.gte(root.rescriptVersion, "12.0.0"));
+  const nativePath = usesNativeWatch
     ? await utils.findRescriptExeBinary(projectRootPath)
     : null;
-  const runtimePath = nativePath
-    ? await utils.getRuntimePathFromProjectRoot(projectRootPath)
-    : null;
+  const runtimePath =
+    nativePath != null && fs.existsSync(nativePath)
+      ? await utils.getRuntimePathFromProjectRoot(projectRootPath)
+      : null;
   let bsbProcess = utils.runBuildWatcherUsingValidBuildPath(
     runtimePath && nativePath ? nativePath : rescriptBinaryPath,
     buildCwd,

@@ -235,12 +235,10 @@ async function smokeTest(root, flat) {
     await request("shutdown", null);
     notify("exit");
     await until(() => server.exitCode === 0, "Server did not exit cleanly");
-    if (flat) {
-      await until(
-        () => !fs.existsSync(lock),
-        "Build watcher lock was not cleared on shutdown",
-      );
-    }
+    assert.ok(
+      !fs.existsSync(lock),
+      `Build watcher lock was not cleared on shutdown: ${lock}`,
+    );
     console.log(
       `Passed ${relative}: watcher, interface, local and stdlib definitions, unsaved and saved diagnostics`,
     );
