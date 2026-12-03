@@ -1677,7 +1677,8 @@ async function onMessage(msg: p.Message) {
       // These are static configuration options the client can set to enable certain
       let extensionClientCapabilitiesFromClient = initParams
         .initializationOptions?.extensionClientCapabilities as
-        extensionClientCapabilities | undefined;
+        | extensionClientCapabilities
+        | undefined;
 
       if (extensionClientCapabilitiesFromClient != null) {
         extensionClientCapabilities = extensionClientCapabilitiesFromClient;
