@@ -11,6 +11,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const uri = (file) => pathToFileURL(file).href;
 const configuration = {
   askToStartBuild: false,
+  logLevel: "info",
   cache: { projectConfig: { enable: false } },
 };
 
@@ -22,11 +23,18 @@ async function checkWatcher(root, lockPath) {
     silent: true,
   });
   let output = "";
+  let watcherStarts = 0;
   server.stdout.on("data", (chunk) => (output += chunk));
   server.stderr.on("data", (chunk) => (output += chunk));
   const responses = new Map();
   const send = (msg) => server.send({ jsonrpc: "2.0", ...msg });
   server.on("message", (msg) => {
+    if (
+      msg.method === "window/logMessage" &&
+      msg.params.message.startsWith("Running build watcher:")
+    ) {
+      watcherStarts++;
+    }
     if (msg.id === undefined) return;
     if (msg.method) {
       send({
@@ -68,14 +76,16 @@ async function checkWatcher(root, lockPath) {
     send({ method: "initialized", params: {} });
     const file = path.join(root, "src/Main.res");
     assert.ok(fs.existsSync(file), `Missing fixture source: ${file}`);
-    const result = await request("rescript/startBuild", { uri: uri(file) });
-    assert.equal(result.success, true);
+    const start = () => request("rescript/startBuild", { uri: uri(file) });
+    const results = await Promise.all([start(), start()]);
+    assert.ok(results.every((result) => result.success));
     await until(() => fs.existsSync(lock), `Watcher did not create ${lock}`);
     await request("shutdown", null);
     send({ method: "exit" });
     await until(() => server.exitCode === 0, "Server did not exit cleanly");
+    assert.equal(watcherStarts, 1, `Started multiple watchers: ${lockPath}`);
     assert.ok(!fs.existsSync(lock), `Watcher left a stale lock: ${lock}`);
-    console.log(`Passed watcher startup and shutdown: ${lockPath}`);
+    console.log(`Passed concurrent watcher startup and shutdown: ${lockPath}`);
   } finally {
     if (server.connected) {
       send({ id: ++counter, method: "shutdown", params: null });

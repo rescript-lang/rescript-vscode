@@ -1318,6 +1318,8 @@ async function startBuildWatcher(
         await utils.findEditorAnalysisBinary(projectRootPath),
       hasPromptedToStartBuild: true, // Don't prompt since we're starting the build
     };
+    // Another request may have installed the state during discovery.
+    root = projectsFiles.get(projectRootPath) ?? root;
     projectsFiles.set(projectRootPath, root);
   }
 
@@ -1334,9 +1336,6 @@ async function startBuildWatcher(
   // Use monorepo root for cwd (monorepo support), fall back to project root
   const buildCwd = options?.monorepoRootPath ?? projectRootPath;
 
-  getLogger().info(
-    `Starting build watcher for ${projectRootPath} in ${buildCwd} (ReScript ${root.rescriptVersion ?? "unknown"})`,
-  );
   const layout = buildLayout(projectRootPath, root.rescriptVersion);
   // The native watcher owns watch.lock in both layouts. Run it directly
   // when available so shutdown knows which lock belongs to this editor.
@@ -1352,7 +1351,21 @@ async function startBuildWatcher(
     nativePath != null && fs.existsSync(nativePath)
       ? await utils.getRuntimePathFromProjectRoot(projectRootPath)
       : null;
-  let bsbProcess = utils.runBuildWatcherUsingValidBuildPath(
+  // Discovery yields to other Start Build requests and project shutdown.
+  if (
+    shutdownRequestAlreadyReceived ||
+    projectsFiles.get(projectRootPath) !== root
+  ) {
+    return false;
+  }
+  if (root.bsbWatcherByEditor != null) {
+    return true;
+  }
+
+  getLogger().info(
+    `Starting build watcher for ${projectRootPath} in ${buildCwd} (ReScript ${root.rescriptVersion ?? "unknown"})`,
+  );
+  const bsbProcess = utils.runBuildWatcherUsingValidBuildPath(
     runtimePath && nativePath ? nativePath : rescriptBinaryPath,
     buildCwd,
     root.rescriptVersion,
