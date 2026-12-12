@@ -1349,7 +1349,7 @@ async function startBuildWatcher(
     : null;
   const runtimePath =
     nativePath != null && fs.existsSync(nativePath)
-      ? await utils.getRuntimePathForNativeWatch(
+      ? await utils.getRuntimePathForNativeCompiler(
           projectRootPath,
           rescriptBinaryPath,
         )

@@ -16,7 +16,14 @@ export type RewatchCompilerArgs = {
 async function getRuntimePath(
   entry: IncrementallyCompiledFileInfo,
 ): Promise<utils.NormalizedPath | null> {
-  return utils.getRuntimePathFromWorkspaceRoot(entry.project.workspaceRootPath);
+  const { workspaceRootPath } = entry.project;
+  if (entry.flatLayout) {
+    const wrapper = await utils.findRescriptBinary(workspaceRootPath);
+    if (wrapper != null) {
+      return utils.getRuntimePathForNativeCompiler(workspaceRootPath, wrapper);
+    }
+  }
+  return utils.getRuntimePathFromWorkspaceRoot(workspaceRootPath);
 }
 
 export async function getRewatchBscArgs(

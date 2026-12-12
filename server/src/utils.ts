@@ -475,9 +475,9 @@ export function computeWorkspaceRootPathFromLockfile(
     : null;
 }
 
-// Native watch bypasses the compiler's JS wrapper, so resolve the same
-// runtime that the wrapper would use before falling back to project discovery.
-export async function getRuntimePathForNativeWatch(
+// Native compiler commands bypass the JS wrapper. Prefer the runtime the
+// wrapper would use before falling back to project discovery.
+export async function getRuntimePathForNativeCompiler(
   projectRootPath: NormalizedPath,
   rescriptWrapperPath: NormalizedPath,
 ): Promise<NormalizedPath | null> {
