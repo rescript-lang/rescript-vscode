@@ -9,6 +9,7 @@ import {
 import fs from "fs";
 import fsAsync from "fs/promises";
 import * as os from "os";
+import { createRequire } from "node:module";
 import semver from "semver";
 import { fileURLToPath, pathToFileURL } from "url";
 import { getLogger } from "./logger";
@@ -472,6 +473,27 @@ export function computeWorkspaceRootPathFromLockfile(
   return !foundRewatchLockfileInProjectRoot
     ? findProjectRootOfDir(projectRootPath)
     : null;
+}
+
+// Native watch bypasses the compiler's JS wrapper, so resolve the same
+// runtime that the wrapper would use before falling back to project discovery.
+export async function getRuntimePathForNativeWatch(
+  projectRootPath: NormalizedPath,
+  rescriptWrapperPath: NormalizedPath,
+): Promise<NormalizedPath | null> {
+  const override = config.extensionConfiguration.runtimePath;
+  if (override != null) return normalizePath(override);
+
+  try {
+    const wrapper = await fsAsync.realpath(rescriptWrapperPath);
+    const runtimeManifest = createRequire(wrapper).resolve(
+      "@rescript/runtime/package.json",
+    );
+    return normalizePath(path.dirname(await fsAsync.realpath(runtimeManifest)));
+  } catch {
+    // Older and custom installations may not expose this package to Node.
+    return await getRuntimePathFromProjectRoot(projectRootPath);
+  }
 }
 
 // Shared cache: key is either workspace root path or project root path

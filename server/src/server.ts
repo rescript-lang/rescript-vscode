@@ -1349,7 +1349,10 @@ async function startBuildWatcher(
     : null;
   const runtimePath =
     nativePath != null && fs.existsSync(nativePath)
-      ? await utils.getRuntimePathFromProjectRoot(projectRootPath)
+      ? await utils.getRuntimePathForNativeWatch(
+          projectRootPath,
+          rescriptBinaryPath,
+        )
       : null;
   // Discovery yields to other Start Build requests and project shutdown.
   if (
