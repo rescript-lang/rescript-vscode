@@ -16,7 +16,14 @@ export type RewatchCompilerArgs = {
 async function getRuntimePath(
   entry: IncrementallyCompiledFileInfo,
 ): Promise<utils.NormalizedPath | null> {
-  return utils.getRuntimePathFromWorkspaceRoot(entry.project.workspaceRootPath);
+  const { workspaceRootPath } = entry.project;
+  if (entry.flatLayout) {
+    const wrapper = await utils.findRescriptBinary(workspaceRootPath);
+    if (wrapper != null) {
+      return utils.getRuntimePathForNativeCompiler(workspaceRootPath, wrapper);
+    }
+  }
+  return utils.getRuntimePathFromWorkspaceRoot(workspaceRootPath);
 }
 
 export async function getRewatchBscArgs(
@@ -86,7 +93,7 @@ export async function getRewatchBscArgs(
           entry.file.sourceFilePath,
         ];
 
-    const env: NodeJS.ProcessEnv = {};
+    const env: NodeJS.ProcessEnv = entry.flatLayout ? { ...process.env } : {};
     if (bscBinaryLocation != null) {
       env["RESCRIPT_BSC_EXE"] = bscBinaryLocation;
     }
@@ -122,7 +129,13 @@ export async function getRewatchBscArgs(
     }
 
     const compilerArgs = JSON.parse(
-      cp.execFileSync(rewatchPath, rewatchArguments, { env }).toString().trim(),
+      cp
+        .execFileSync(rewatchPath, rewatchArguments, {
+          env,
+          ...(entry.flatLayout ? { cwd: entry.project.rootPath } : {}),
+        })
+        .toString()
+        .trim(),
     ) as RewatchCompilerArgs;
 
     entry.buildRewatch = {

@@ -64,7 +64,32 @@ jobs:
           path: ~/.opam
           key: ${{matrix.os}}-rescript-vscode-v5
 
+      # Don't install optional Darcs/Mercurial through Homebrew on Intel.
+      - name: Use OCaml on Intel macOS
+        if: matrix.os == 'macos-15-intel'
+        shell: bash
+        env:
+          OCAML_COMPILER: ${{ matrix.ocaml-compiler }}
+          OPAMYES: "1"
+        run: |
+          bin="$RUNNER_TEMP/rescript-opam"
+          mkdir -p "$bin"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-macos \
+            --output "$bin/opam"
+          echo "c5bb19c813ae9a4317b5ff2845ba52a51c96648c08faa0ecc14900fb61b198c7  $bin/opam" | shasum -a 256 -c -
+          chmod +x "$bin/opam"
+          export PATH="$bin:$PATH"
+          opam init --bare --no-setup default https://opam.ocaml.org
+          if ! opam switch list --short | grep -Fx "$OCAML_COMPILER" >/dev/null; then
+            opam switch create "$OCAML_COMPILER" "ocaml-base-compiler.$OCAML_COMPILER"
+          fi
+          opam exec --switch="$OCAML_COMPILER" -- ocamlc -version
+          echo "$bin" >> "$GITHUB_PATH"
+          printf '%s\n' "OPAMSWITCH=$OCAML_COMPILER" "OPAMYES=1" >> "$GITHUB_ENV"
+
       - name: Use OCaml
+        if: matrix.os != 'macos-15-intel'
         uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: ${{matrix.ocaml-compiler}}
