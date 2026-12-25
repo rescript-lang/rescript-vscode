@@ -68,9 +68,10 @@ async function main() {
         },
       ]),
     );
-  function run(bin, args) {
+  function run(bin, args, env = {}) {
     const result = spawnSync(bin, args, {
       cwd: root,
+      env: { ...process.env, ...env },
       encoding: "utf8",
       timeout: 30000,
     });
@@ -238,7 +239,42 @@ async function main() {
     // Save one body: its real private CMT invalidates only its scratch.
     put(ios, unsaved);
     assert.match(build(), /Compiled 1 module/);
-    const saved = snapshot();
+    let saved = snapshot();
+    const savedCmt = real + cmt("v-ios");
+    // On a very fast build, the AST and CMT timestamps can be equal. The
+    // build system conservatively retries that body before reporting a no-op.
+    // Establish a stable saved baseline before the editor discard checks.
+    if (
+      fs.statSync(file(real + "Shared.ios.ast"), { bigint: true }).mtimeNs ===
+      saved[savedCmt].mtime
+    ) {
+      const log = file("saved-retry.calls");
+      const retry = run(bins.rescript_exe, ["build"], {
+        RESCRIPT_COMPILER_CALL_LOG: log,
+      });
+      assert.match(retry, /Parsed 0 source files/);
+      assert.match(retry, /Compiled 1 module/);
+      const calls = read("saved-retry.calls")
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => {
+          const [phase, , input] = line.split("\t");
+          return phase + ":" + path.basename(input);
+        });
+      assert.deepEqual(calls, ["implementation:Shared.ios.ast"]);
+      const retried = snapshot();
+      for (const name of tracked) {
+        if (name === savedCmt)
+          assert.equal(retried[name].hash, saved[name].hash);
+        else assert.deepEqual(retried[name], saved[name], name);
+      }
+      saved = retried;
+      console.log(
+        "Settled equal AST/CMT timestamp with one private body retry",
+      );
+    }
+    assert.match(build(), /Compiled 0 modules/);
+    assert.deepEqual(snapshot(), saved);
     for (const name of tracked.filter(
       (n) =>
         n !== ios &&
