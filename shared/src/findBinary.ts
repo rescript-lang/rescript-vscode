@@ -3,6 +3,7 @@ import * as fsAsync from "fs/promises";
 import * as path from "path";
 import * as semver from "semver";
 import * as url from "url";
+import { buildLayout, findRescriptPackageDirectory } from "./buildLayout";
 
 export type BinaryName =
   | "bsc.exe"
@@ -18,7 +19,6 @@ type FindBinaryOptions = {
   platformPath?: string | null;
 };
 
-const compilerInfoPartialPath = path.join("lib", "bs", "compiler-info.json");
 // For arm64, try the arm64-specific directory first (e.g., darwinarm64),
 // then fall back to the generic platform directory (e.g., darwin) for older ReScript versions
 const platformDirArm64 =
@@ -27,30 +27,6 @@ const platformDirGeneric = process.platform;
 
 const normalizePath = (filePath: string | null): string | null => {
   return filePath != null ? path.normalize(filePath) : null;
-};
-
-const findFilePathFromProjectRoot = (
-  directory: string | null,
-  filePartialPath: string,
-): string | null => {
-  if (directory == null) {
-    return null;
-  }
-
-  const filePath = path.join(directory, filePartialPath);
-  if (fs.existsSync(filePath)) {
-    return normalizePath(filePath);
-  }
-
-  const parentDirStr = path.dirname(directory);
-  if (parentDirStr === directory) {
-    return null;
-  }
-
-  return findFilePathFromProjectRoot(
-    normalizePath(parentDirStr),
-    filePartialPath,
-  );
 };
 
 export const findBinary = async ({
@@ -67,7 +43,7 @@ export const findBinary = async ({
     try {
       const compilerInfo = path.resolve(
         projectRootPath,
-        compilerInfoPartialPath,
+        buildLayout(projectRootPath).compilerInfo,
       );
       const contents = await fsAsync.readFile(compilerInfo, "utf8");
       const compileInfo = JSON.parse(contents);
@@ -85,10 +61,10 @@ export const findBinary = async ({
     } catch {}
   }
 
-  const rescriptDir = findFilePathFromProjectRoot(
-    projectRootPath,
-    path.join("node_modules", "rescript"),
-  );
+  const rescriptDir =
+    projectRootPath == null
+      ? null
+      : findRescriptPackageDirectory(projectRootPath);
   if (rescriptDir == null) {
     return null;
   }
