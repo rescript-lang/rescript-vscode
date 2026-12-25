@@ -1587,9 +1587,6 @@ async function onMessage(msg: p.Message) {
             layout.flat
               ? `**/${layout.artifacts}/*.{cmi,cmt,cmti}`
               : `${layout.artifacts}/**/*.{cmi,cmt,cmti}`,
-            ...(layout.flat
-              ? [`**/${layout.artifacts}/__variants/*/*.cmt`]
-              : []),
           ].map((pattern) => ({
             globPattern: { baseUri, pattern },
             kind: p.WatchKind.Change | p.WatchKind.Create | p.WatchKind.Delete,
