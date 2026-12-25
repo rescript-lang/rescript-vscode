@@ -35,6 +35,8 @@ export type IncrementallyCompiledFileInfo = {
     incrementalFilePath: NormalizedPath;
     /** Location of the original type file. */
     originalTypeFileLocation: NormalizedPath;
+    /** Prefix of an explicit compiler output redirected into scratch. */
+    incrementalOutputPrefix: string | null;
   };
   buildSystem: "bsb" | "rewatch";
   flatLayout: boolean;
@@ -141,14 +143,11 @@ function cleanUpIncrementalFiles(entry: IncrementallyCompiledFileInfo) {
   );
   fs.unlink(incrementalFilePath, () => {});
 
+  const prefix =
+    entry.file.incrementalOutputPrefix ??
+    path.join(entry.project.incrementalFolderPath, moduleNameNamespaced);
   [".ast", ".cmt", ".cmti", ".cmi", ".cmj"].forEach((extension) => {
-    fs.unlink(
-      path.join(
-        entry.project.incrementalFolderPath,
-        moduleNameNamespaced + extension,
-      ),
-      () => {},
-    );
+    fs.unlink(prefix + extension, () => {});
   });
 }
 
@@ -305,6 +304,7 @@ function triggerIncrementalCompilationOfFile(
     incrementalFileCacheEntry = {
       file: {
         originalTypeFileLocation,
+        incrementalOutputPrefix: null,
         extension: ext,
         moduleName,
         moduleNameNamespaced,
@@ -395,6 +395,63 @@ async function figureOutBscArgs(
   }
   let callArgs: Array<string> = [];
 
+  // The flat-build compiler-args protocol can specify an output relative to
+  // the artifact directory. Keep its relative identity, but never let an
+  // unsaved compile publish to the real build directory.
+  let outputPrefix: string | null = null;
+  let originalTypeFileLocation = compiledArtifact(
+    entry.project.rootPath,
+    entry.file.sourceFilePath,
+    project.namespaceName,
+    entry.file.extension === ".res" ? ".cmt" : ".cmti",
+    buildLayout(entry.project.rootPath, project.rescriptVersion),
+  ) as NormalizedPath;
+  const explicitOutput = entry.flatLayout
+    ? buildArgs.find(([key]) => key === "-o")
+    : undefined;
+  if (explicitOutput != null) {
+    const value = explicitOutput[1];
+    const artifactDir = path.dirname(entry.project.incrementalFolderPath);
+    const relative =
+      value == null
+        ? ""
+        : path.relative(artifactDir, path.resolve(artifactDir, value));
+    if (
+      !relative.endsWith(".cmj") ||
+      relative.startsWith(".." + path.sep) ||
+      path.isAbsolute(relative)
+    ) {
+      getLogger().log("Cannot isolate incremental output: " + value);
+      return null;
+    }
+    const prefix = relative.slice(0, -".cmj".length);
+    outputPrefix = path.join(entry.project.incrementalFolderPath, prefix);
+    originalTypeFileLocation = path.join(
+      artifactDir,
+      prefix + ".cmt",
+    ) as NormalizedPath;
+  }
+
+  // The asynchronous compiler-args request may finish after a file closes.
+  if (incrementallyCompiledFileInfo.get(entry.file.sourceFilePath) !== entry) {
+    return null;
+  }
+  if (entry.file.incrementalOutputPrefix !== outputPrefix) {
+    if (entry.file.incrementalOutputPrefix != null) {
+      cancelActiveCompilation(entry);
+      cleanUpIncrementalFiles(entry);
+    }
+    entry.file.incrementalOutputPrefix = outputPrefix;
+  }
+  if (entry.file.originalTypeFileLocation !== originalTypeFileLocation) {
+    originalTypeFileToFilePath.delete(entry.file.originalTypeFileLocation);
+    entry.file.originalTypeFileLocation = originalTypeFileLocation;
+    originalTypeFileToFilePath.set(
+      originalTypeFileLocation,
+      entry.file.sourceFilePath,
+    );
+  }
+
   if (config.extensionConfiguration.incrementalTypechecking?.acrossFiles) {
     callArgs.push("-I", entry.project.incrementalFolderPath);
   }
@@ -439,6 +496,8 @@ rule mij
       callArgs.push("-bs-v", Date.now().toString());
     } else if (key === "-bs-package-output") {
       return;
+    } else if (key === "-o" && outputPrefix != null) {
+      callArgs.push(key, outputPrefix + ".cmj");
     } else if (value == null || value === "") {
       callArgs.push(key);
     } else {
@@ -661,6 +720,11 @@ async function compileContents(
   }
 
   try {
+    if (entry.file.incrementalOutputPrefix != null) {
+      fs.mkdirSync(path.dirname(entry.file.incrementalOutputPrefix), {
+        recursive: true,
+      });
+    }
     fs.writeFileSync(entry.file.incrementalFilePath, fileContent);
     let cwd =
       entry.buildSystem === "bsb"
