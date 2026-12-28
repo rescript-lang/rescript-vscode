@@ -46,6 +46,10 @@ suite("Config schema in VS Code", () => {
         vscode.extensions.getExtension("chenglou92.rescript-vscode").isActive,
       "extension did not activate for JSON",
     );
+    // isActive can be true even when activation has failed.
+    await vscode.extensions
+      .getExtension("chenglou92.rescript-vscode")
+      .activate();
     const old = await completion(v12);
     const next = await completion(v13);
     assert.ok(old.includes("ignored-dirs"), JSON.stringify(old));
