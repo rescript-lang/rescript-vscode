@@ -57,7 +57,12 @@ suite("Config schema in VS Code", () => {
     assert.ok(next.includes("features"), JSON.stringify(next));
     assert.ok(!next.includes("ignored-dirs"));
     assert.equal(next.filter((label) => label === "features").length, 1);
-    assert.deepEqual(await completion(v12), old);
+    // JSON's own provider may finish activating between these requests and
+    // add its generic $schema suggestion. The compiler-specific keys must
+    // remain identical regardless of which root was queried last.
+    const compilerKeys = (labels: string[]) =>
+      labels.filter((label) => label !== "$schema");
+    assert.deepEqual(compilerKeys(await completion(v12)), compilerKeys(old));
   });
 
   test("an installed schema validates values and leaves JSON syntax diagnostics to VS Code", async () => {
