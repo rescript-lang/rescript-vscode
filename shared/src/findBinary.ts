@@ -53,6 +53,9 @@ const findFilePathFromProjectRoot = (
   );
 };
 
+export const findRescriptPackageDirectory = (directory: string | null) =>
+  findFilePathFromProjectRoot(directory, path.join("node_modules", "rescript"));
+
 export const findBinary = async ({
   projectRootPath,
   binary,
@@ -85,10 +88,7 @@ export const findBinary = async ({
     } catch {}
   }
 
-  const rescriptDir = findFilePathFromProjectRoot(
-    projectRootPath,
-    path.join("node_modules", "rescript"),
-  );
+  const rescriptDir = findRescriptPackageDirectory(projectRootPath);
   if (rescriptDir == null) {
     return null;
   }

@@ -25,7 +25,9 @@
     "vscode": "^1.97.0"
   },
   "activationEvents": [
-    "onLanguage:rescript"
+    "onLanguage:rescript",
+    "onLanguage:json",
+    "onLanguage:jsonc"
   ],
   "main": "./client/out/extension",
   "contributes": {
@@ -43,15 +45,6 @@
             "support.type.primitive"
           ]
         }
-      }
-    ],
-    "jsonValidation": [
-      {
-        "fileMatch": [
-          "bsconfig.json",
-          "rescript.json"
-        ],
-        "url": "https://raw.githubusercontent.com/rescript-lang/rescript-compiler/master/docs/docson/build-schema.json"
       }
     ],
     "commands": [
@@ -292,7 +285,7 @@
     "watch": "tsc -b -w",
     "postinstall": "cd server && npm i && cd ../client && npm i && cd ../tools && npm i && cd ../tools/tests && npm i && cd ../../analysis/tests && npm i && cd ../reanalyze/examples/deadcode && npm i && cd ../termination && npm i",
     "bundle-server": "esbuild server/src/cli.ts --bundle --sourcemap --outfile=server/out/cli.js --format=cjs --platform=node --loader:.node=file --minify",
-    "bundle-client": "esbuild client/src/extension.ts --bundle --external:vscode --external:oxc-parser --sourcemap --outfile=client/out/extension.js --format=cjs --platform=node --loader:.node=file --minify",
+    "bundle-client": "esbuild client/src/extension.ts --bundle --external:vscode --external:oxc-parser --sourcemap --outfile=client/out/extension.js --format=cjs --platform=node --main-fields=module,main --loader:.node=file --minify",
     "bundle": "npm run bundle-server && npm run bundle-client"
   },
   "devDependencies": {
@@ -301,7 +294,8 @@
     "@types/vscode": "1.97.0",
     "esbuild": "^0.20.1",
     "prettier": "^3.6.2",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vscode-json-languageservice": "5.7.2"
   },
   "dependencies": {
     "magic-string": "^0.30.21",

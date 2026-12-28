@@ -2,6 +2,7 @@ import * as path from "path";
 import {
   workspace,
   ExtensionContext,
+  TextDocument,
   commands,
   languages,
   window,
@@ -33,6 +34,8 @@ import {
 import { pasteAsRescriptJson } from "./commands/paste_as_rescript_json";
 import { pasteAsRescriptJsx } from "./commands/paste_as_rescript_jsx";
 import { findProjectRootOfFile } from "../../shared/src/projectRoots";
+import { isConfigFile } from "./configSchema";
+import { registerConfigSchema } from "./configSchemaProvider";
 
 let client: LanguageClient;
 
@@ -85,6 +88,7 @@ let client: LanguageClient;
 // });
 
 export function activate(context: ExtensionContext) {
+  registerConfigSchema(context);
   let outputChannel = window.createOutputChannel(
     "ReScript Language Server",
     "rescript",
@@ -518,8 +522,18 @@ export function activate(context: ExtensionContext) {
     });
   });
 
-  // Start the client. This will also launch the server
-  client.start();
+  // JSON activation can occur in an unrelated project. Only start the
+  // ReScript server when a ReScript source or config is actually opened.
+  const startForDocument = (document: TextDocument) => {
+    if (
+      client.needsStart() &&
+      (document.languageId === "rescript" || isConfigFile(document.uri.fsPath))
+    ) {
+      client.start();
+    }
+  };
+  workspace.textDocuments.forEach(startForDocument);
+  context.subscriptions.push(workspace.onDidOpenTextDocument(startForDocument));
 
   // Restart the language client automatically when certain configuration
   // changes. These are typically settings that affect the capabilities of the
@@ -548,6 +562,7 @@ export function activate(context: ExtensionContext) {
         }
         // Send a general message that configuration has updated. Clients
         // interested can then pull the new configuration as they see fit.
+        if (client.state === State.Stopped) return;
         client
           .sendNotification("workspace/didChangeConfiguration")
           .catch((err) => {
